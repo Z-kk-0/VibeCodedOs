@@ -29,7 +29,7 @@ pub struct BootServices {
         descriptor_version: *mut u32,
     ) -> Status,
     allocate_pool: Unused,
-    free_pool: Unused,
+    free_pool: unsafe extern "efiapi" fn(buffer: *mut c_void) -> Status,
     // Event and timer services.
     create_event: Unused,
     set_timer: Unused,
@@ -41,7 +41,11 @@ pub struct BootServices {
     install_protocol_interface: Unused,
     reinstall_protocol_interface: Unused,
     uninstall_protocol_interface: Unused,
-    handle_protocol: Unused,
+    handle_protocol: unsafe extern "efiapi" fn(
+        handle: Handle,
+        protocol: *const Guid,
+        interface: *mut *mut c_void,
+    ) -> Status,
     reserved: Unused,
     register_protocol_notify: Unused,
     locate_handle: Unused,
@@ -66,7 +70,13 @@ pub struct BootServices {
     open_protocol_information: Unused,
     // Library services.
     protocols_per_handle: Unused,
-    locate_handle_buffer: Unused,
+    locate_handle_buffer: unsafe extern "efiapi" fn(
+        search_type: u32,
+        protocol: *const Guid,
+        search_key: *mut c_void,
+        handle_count: *mut usize,
+        handles: *mut *mut Handle,
+    ) -> Status,
     locate_protocol: unsafe extern "efiapi" fn(
         protocol: *const Guid,
         registration: *mut c_void,
@@ -165,6 +175,40 @@ impl BootServices {
         let status =
             unsafe { (self.locate_protocol)(&guid, core::ptr::null_mut(), &mut interface) };
         (status.into_result().is_ok() && !interface.is_null()).then_some(interface)
+    }
+
+    /// Every handle that supports the protocol `guid` (spec §7.3.15, search
+    /// type `ByProtocol`), each with its instance of the protocol.
+    pub fn instances_of(&self, guid: Guid, mut visit: impl FnMut(*mut c_void)) {
+        const BY_PROTOCOL: u32 = 2;
+        let mut count = 0;
+        let mut handles = core::ptr::null_mut();
+        // SAFETY: all out-pointers are valid for the call; no search key.
+        let status = unsafe {
+            (self.locate_handle_buffer)(
+                BY_PROTOCOL,
+                &guid,
+                core::ptr::null_mut(),
+                &mut count,
+                &mut handles,
+            )
+        };
+        if status.into_result().is_err() || handles.is_null() {
+            return;
+        }
+        for index in 0..count {
+            let mut interface = core::ptr::null_mut();
+            // SAFETY: the firmware gave us `count` handles; `interface` is a
+            // valid out-pointer.
+            let status =
+                unsafe { (self.handle_protocol)(*handles.add(index), &guid, &mut interface) };
+            if status.into_result().is_ok() && !interface.is_null() {
+                visit(interface);
+            }
+        }
+        // SAFETY: the buffer came from the firmware's pool (spec §7.3.15:
+        // the caller frees it). Nothing to do if freeing fails.
+        let _ = unsafe { (self.free_pool)(handles.cast()) };
     }
 
     /// Ends the firmware's reign. Fails if the memory map changed since

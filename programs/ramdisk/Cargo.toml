@@ -1,0 +1,8 @@
+[package]
+name = "ramdisk"
+version = "0.1.0"
+edition = "2024"
+description = "The disk driver for the disk the loader read into memory: serves its blocks"
+
+[dependencies]
+userlib = { path = "../../userlib" }

@@ -2,10 +2,13 @@
 
 use super::endpoint::Endpoint;
 pub use super::memory::{Device, Memory};
+use crate::memory::physical_to_pointer;
+use crate::task::TaskName;
+use alloc::borrow::Cow;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use capability::Handle;
-use paging::Caching;
+use paging::{Caching, PAGE_SIZE};
 use scheduling::TaskId;
 
 /// What one slot of a process's handle table holds.
@@ -169,8 +172,47 @@ impl Ports {
     }
 }
 
-#[derive(Clone, Copy)]
+/// A program that can be started, any number of times.
+#[derive(Clone)]
 pub struct ProgramCapability {
-    pub name: &'static str,
-    pub image: &'static [u8],
+    pub name: TaskName,
+    pub image: Image,
+}
+
+/// Where a program's ELF file is.
+#[derive(Clone)]
+pub enum Image {
+    /// Built into the kernel: the boot chain (`crate::programs`).
+    BuiltIn(&'static [u8]),
+    /// Made at run time from memory (`program_new`, DECISIONS.md 028): the
+    /// first `length` bytes. Nobody has it mapped anymore, so it can't
+    /// change between two starts.
+    Memory { memory: Arc<Memory>, length: usize },
+}
+
+impl Image {
+    /// The file's bytes. Memory is copied out of its frames, which needn't
+    /// be next to each other.
+    pub fn bytes(&self) -> Cow<'static, [u8]> {
+        match self {
+            Image::BuiltIn(bytes) => Cow::Borrowed(bytes),
+            Image::Memory { memory, length } => {
+                let mut bytes = Vec::with_capacity(*length);
+                for frame in memory.frames() {
+                    let take = (*length - bytes.len()).min(PAGE_SIZE as usize);
+                    // SAFETY: a RAM frame of this memory object, which the
+                    // `Arc` keeps alive; read through the physical memory
+                    // window, at most one page.
+                    let page = unsafe {
+                        core::slice::from_raw_parts(physical_to_pointer(frame).cast_const(), take)
+                    };
+                    bytes.extend_from_slice(page);
+                    if bytes.len() == *length {
+                        break;
+                    }
+                }
+                Cow::Owned(bytes)
+            }
+        }
+    }
 }

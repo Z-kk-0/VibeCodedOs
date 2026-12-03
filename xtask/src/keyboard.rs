@@ -134,6 +134,61 @@ pub fn steps() -> Vec<Step> {
             expected: output("No jobs in the background."),
             times: 1,
         },
+        // Files (DECISIONS 028): the shell's home on the disk, read and
+        // written through the fs service, one commit per change.
+        Step {
+            keys: keys_for("ls"),
+            expected: output("readme  (149 bytes)"),
+            times: 1,
+        },
+        Step {
+            keys: keys_for("cat readme"),
+            expected: output("Welcome to Hematite's file system."),
+            times: 1,
+        },
+        Step {
+            keys: [keys_for("mkdir notes"), keys_for("cd notes")].concat(),
+            expected: typed("cd notes"),
+            times: 1,
+        },
+        Step {
+            keys: [
+                keys_for("echo first > todo"),
+                keys_for("echo second >> todo"),
+            ]
+            .concat(),
+            expected: typed("echo second >> todo"),
+            times: 1,
+        },
+        Step {
+            keys: keys_for("cat todo"),
+            expected: output("second"),
+            times: 1,
+        },
+        shown("first"),
+        Step {
+            keys: keys_for("pwd"),
+            expected: output("~/notes"),
+            times: 1,
+        },
+        // A directory with something in it stays; rm, then it can go.
+        Step {
+            keys: [keys_for("cd .."), keys_for("rm notes")].concat(),
+            expected: output("rm: notes: not empty."),
+            times: 1,
+        },
+        Step {
+            keys: [
+                keys_for("cd notes"),
+                keys_for("rm todo"),
+                keys_for("cd .."),
+                keys_for("rm notes"),
+                keys_for("cat notes"),
+            ]
+            .concat(),
+            expected: output("cat: notes: not found."),
+            times: 1,
+        },
     ]
 }
 
@@ -172,6 +227,7 @@ fn key_name(character: char) -> String {
         '&' => "shift-7".into(),
         ',' => "comma".into(),
         '.' => "dot".into(),
+        '>' => "shift-dot".into(),
         '!' => "shift-1".into(),
         letter if letter.is_ascii_uppercase() => {
             format!("shift-{}", letter.to_ascii_lowercase())

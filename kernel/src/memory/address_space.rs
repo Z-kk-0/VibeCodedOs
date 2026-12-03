@@ -95,18 +95,32 @@ impl AddressSpace {
     /// using this space has forgotten them when this returns – one
     /// shootdown for the whole range.
     pub fn unmap_range(&mut self, start: u64, pages: usize, prune: bool) {
-        let _guard = LOCK.lock();
-        let mut tables = tables(self.root);
-        let mut empty_tables = Vec::new();
-        for page in (start..).step_by(PAGE_SIZE as usize).take(pages) {
-            let _ = if prune {
-                tables.unmap_and_prune(page, |table| empty_tables.push(table))
-            } else {
-                tables.unmap(page)
-            };
+        // The heap takes this lock while holding its own (when it unmaps a
+        // freed block), so touching the heap under it – allocating *or*
+        // freeing – can deadlock two cores (DECISIONS.md, 028). The list is
+        // made before the lock and dropped after it. A range of n pages
+        // touches at most n/512 + 1 tables per level below the root, and
+        // there are 3.
+        let mut empty_tables = Vec::with_capacity(2 * pages.div_ceil(512) + 6);
+        {
+            let _guard = LOCK.lock();
+            let mut tables = tables(self.root);
+            for page in (start..).step_by(PAGE_SIZE as usize).take(pages) {
+                let _ = if prune {
+                    tables.unmap_and_prune(page, |table| {
+                        assert!(
+                            empty_tables.len() < empty_tables.capacity(),
+                            "more empty page tables than a range can have"
+                        );
+                        empty_tables.push(table);
+                    })
+                } else {
+                    tables.unmap(page)
+                };
+            }
+            let cores = self.active_cores.load();
+            arch::flush_pages_on(cores, start, pages as u64);
         }
-        let cores = self.active_cores.load();
-        arch::flush_pages_on(cores, start, pages as u64);
         // Only now no core can still be walking them.
         for table in empty_tables {
             free_frame(FrameNumber::containing(table));

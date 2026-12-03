@@ -55,6 +55,14 @@ name = "frame_table"
 version = "0.1.0"
 
 [[package]]
+name = "fs"
+version = "0.1.0"
+dependencies = [
+ "strata",
+ "userlib",
+]
+
+[[package]]
 name = "giver"
 version = "0.1.0"
 dependencies = [
@@ -144,6 +152,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ramdisk"
+version = "0.1.0"
+dependencies = [
+ "userlib",
+]
+
+[[package]]
 name = "scheduling"
 version = "0.1.0"
 
@@ -160,6 +175,10 @@ version = "0.1.0"
 dependencies = [
  "userlib",
 ]
+
+[[package]]
+name = "strata"
+version = "0.1.0"
 
 [[package]]
 name = "terminal"
@@ -190,3 +209,6 @@ version = "0.1.0"
 [[package]]
 name = "xtask"
 version = "0.1.0"
+dependencies = [
+ "strata",
+]

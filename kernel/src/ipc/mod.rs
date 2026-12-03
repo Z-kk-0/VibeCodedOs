@@ -38,7 +38,7 @@ pub use checks::{KEYBOARD_IRQ, check};
 pub use endpoint_calls::{endpoint_new, mint, revoke};
 pub use exit::on_exit;
 pub use interrupt::fired as interrupt_fired;
-pub use memory_calls::{drop_handle, memory_info, memory_new};
+pub use memory_calls::{drop_handle, memory_info, memory_new, program_new};
 pub use object::Capability;
 pub use process::Process;
 pub use reply::reply;
@@ -84,7 +84,7 @@ pub fn call(tasks: &mut Tasks, core: CoreId, frame: &mut InterruptFrame) -> Next
             return fail_now(frame, result.err().unwrap_or(0));
         }
         Some(Capability::Program(program)) => {
-            let program = *program;
+            let program = program.clone();
             return spawn::prepare(tasks, me, program, &message, frame);
         }
         Some(&Capability::Child(child)) => {

@@ -77,6 +77,11 @@ impl Memory {
         }
     }
 
+    /// Whether it is RAM the kernel handed out – not a device's memory.
+    pub fn is_ram(&self) -> bool {
+        matches!(self.backing, Backing::Ram(_))
+    }
+
     /// How every mapping of it must be cached.
     pub fn caching(&self) -> Caching {
         match &self.backing {

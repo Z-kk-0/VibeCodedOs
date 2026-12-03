@@ -14,7 +14,7 @@ mod program;
 mod switch;
 
 pub use checks::check;
-pub use context::TaskContext;
+pub use context::{TaskContext, TaskName};
 pub use exits::{Exit, exit_of, forget_exit, wait};
 pub use faults::{Verdict, judge as judge_failure};
 pub use program::{grow_stack, load_program, spawn_program};
@@ -34,7 +34,7 @@ static SCHEDULER: SpinLock<Option<RunQueue<TaskContext>>> = SpinLock::new(None);
 /// Makes the code running now task 0 ("boot") and creates core 0's idle
 /// task. From now on, every timer tick may switch tasks. Needs the heap.
 pub fn init() {
-    let mut idle = TaskContext::new_kernel("idle", idle_entry, 0);
+    let mut idle = TaskContext::new_kernel(TaskName::from("idle"), idle_entry, 0);
     idle.essential = true;
     *SCHEDULER.lock() = Some(RunQueue::new(TaskContext::running("boot"), idle));
 }
@@ -52,7 +52,7 @@ pub fn spawn(name: &'static str, work: impl FnOnce() + Send + 'static) -> TaskId
     // it once more gives one plain pointer that fits into a register.
     let work: Box<Box<dyn FnOnce() + Send>> = Box::new(Box::new(work));
     spawn_context(TaskContext::new_kernel(
-        name,
+        TaskName::from(name),
         task_entry,
         Box::into_raw(work) as u64,
     ))
@@ -95,7 +95,7 @@ pub fn current_id() -> TaskId {
     with_scheduler(|scheduler, core| scheduler.current_id(core))
 }
 
-pub fn current_name() -> &'static str {
+pub fn current_name() -> TaskName {
     with_scheduler(|scheduler, core| scheduler.current(core).name)
 }
 

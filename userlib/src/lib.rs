@@ -14,10 +14,12 @@
 extern crate alloc;
 
 mod allocator;
+pub mod block;
 pub mod device;
 pub mod directory;
 pub mod display;
 mod endpoint;
+pub mod files;
 pub mod font;
 pub mod interrupt;
 mod ipc;
@@ -41,7 +43,7 @@ pub use mailbox::{Answer, Incoming, Mailbox, Pending, Refused, Send};
 pub use memory::{Borrowed, Memory, ReceivedMemory};
 pub use message::{Received, Reply};
 pub use print::set_log;
-pub use program::{Ended, Pass, poll, spawn, stop, wait, wait_timeout, watch};
+pub use program::{Ended, Pass, poll, program_new, spawn, stop, wait, wait_timeout, watch};
 
 /// The system call numbers and error codes, for programs that need them.
 pub use abi;

@@ -1,0 +1,9 @@
+[package]
+name = "fs"
+version = "0.1.0"
+edition = "2024"
+description = "The file system service: Strata on a block device, files as handles"
+
+[dependencies]
+strata = { path = "../../strata" }
+userlib = { path = "../../userlib" }

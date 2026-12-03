@@ -6,3 +6,4 @@ description = "Hematite's build tool: `cargo xtask <command>`"
 publish = false
 
 [dependencies]
+strata = { path = "../strata" }

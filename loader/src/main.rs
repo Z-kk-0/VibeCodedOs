@@ -11,6 +11,7 @@
 
 mod address_space;
 mod console;
+mod disk;
 mod handoff;
 mod kernel_image;
 mod screen;
@@ -54,12 +55,23 @@ extern "efiapi" fn efi_main(image: Handle, system_table: *mut SystemTable) -> St
         kernel.entry
     );
 
-    let platform = find_platform(system_table, boot_services);
+    let platform = find_platform(system_table, boot_services)
+        .unwrap_or_else(|message| fail(&mut console, message));
     let _ = writeln!(
         console,
         "ACPI root at {:#x}, core startup pages at {:#x}.",
         platform.acpi_root, platform.core_startup
     );
+    if platform.ramdisk.exists() {
+        let _ = writeln!(
+            console,
+            "Disk: {} KiB read into memory at {:#x}.",
+            platform.ramdisk.size / 1024,
+            platform.ramdisk.address
+        );
+    } else {
+        let _ = writeln!(console, "No disk with a file system found.");
+    }
     let screen = platform.framebuffer;
     if screen.exists() {
         let _ = writeln!(
@@ -96,8 +108,13 @@ extern "efiapi" fn efi_main(image: Handle, system_table: *mut SystemTable) -> St
 
 /// What the kernel needs to know about the machine besides its memory. None
 /// of it is fatal if missing: without ACPI or startup pages the kernel runs
-/// on one core (0 = "none"), without a screen it draws nowhere.
-fn find_platform(system_table: &SystemTable, boot_services: &BootServices) -> Platform {
+/// on one core (0 = "none"), without a screen it draws nowhere, without a
+/// disk it has no files. Only a disk that is there but can't be read is an
+/// error.
+fn find_platform(
+    system_table: &SystemTable,
+    boot_services: &BootServices,
+) -> Result<Platform, disk::Error> {
     let acpi_root = system_table
         .find_configuration_table(ACPI_20_TABLE)
         .or_else(|| system_table.find_configuration_table(ACPI_10_TABLE))
@@ -109,11 +126,12 @@ fn find_platform(system_table: &SystemTable, boot_services: &BootServices) -> Pl
             boot_info::CORE_STARTUP_LIMIT,
         )
         .unwrap_or(0);
-    Platform {
+    Ok(Platform {
         acpi_root,
         core_startup,
         framebuffer: screen::find(boot_services),
-    }
+        ramdisk: disk::load(boot_services)?,
+    })
 }
 
 fn fail(console: &mut Console, message: &str) -> ! {

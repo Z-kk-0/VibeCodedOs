@@ -4,6 +4,7 @@
 //! UEFI Specification 2.10. Layouts must match the spec byte for byte,
 //! hence `#[repr(C)]` everywhere.
 
+mod block_io;
 mod boot_services;
 mod configuration_table;
 mod graphics;
@@ -11,6 +12,7 @@ mod memory;
 mod system_table;
 mod text_output;
 
+pub use block_io::{BLOCK_IO_PROTOCOL, BlockIoProtocol};
 pub use boot_services::BootServices;
 pub use configuration_table::{ACPI_10_TABLE, ACPI_20_TABLE, ConfigurationTable, Guid};
 pub use graphics::{

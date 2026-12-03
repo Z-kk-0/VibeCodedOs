@@ -55,6 +55,8 @@ pub struct BootInfo {
     pub core_startup: u64,
     /// The screen, if the firmware set one up (`Framebuffer::NONE` if not).
     pub framebuffer: Framebuffer,
+    /// The file system disk, read into memory (`Ramdisk::NONE` if there was none).
+    pub ramdisk: Ramdisk,
 }
 
 impl BootInfo {
@@ -67,6 +69,7 @@ impl BootInfo {
         acpi_root: u64,
         core_startup: u64,
         framebuffer: Framebuffer,
+        ramdisk: Ramdisk,
     ) -> Self {
         Self {
             magic: MAGIC,
@@ -75,6 +78,7 @@ impl BootInfo {
             acpi_root,
             core_startup,
             framebuffer,
+            ramdisk,
         }
     }
 
@@ -83,6 +87,33 @@ impl BootInfo {
     pub fn memory_regions(&self) -> &[MemoryRegion] {
         // SAFETY: guaranteed by the contract of `new`.
         unsafe { core::slice::from_raw_parts(self.memory_regions, self.memory_region_count) }
+    }
+}
+
+/// A disk the loader read into RAM, whole (DECISIONS.md, 028): the kernel
+/// hands it to a driver in user space as a device. Kind `Ramdisk` in the
+/// memory map, so it is never handed out as free memory.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Ramdisk {
+    /// Physical, page-aligned.
+    pub address: u64,
+    /// In bytes, whole pages.
+    pub size: u64,
+}
+
+impl Ramdisk {
+    pub const NONE: Self = Self {
+        address: 0,
+        size: 0,
+    };
+
+    pub fn exists(&self) -> bool {
+        self.size > 0
+    }
+
+    pub fn pages(&self) -> u64 {
+        self.size / PAGE_SIZE
     }
 }
 
@@ -130,12 +161,15 @@ pub enum MemoryKind {
     AcpiReclaimable,
     /// Firmware needs this even after boot. Never touch.
     AcpiNvs,
+    /// The disk the loader read (`BootInfo::ramdisk`): RAM, but a device's
+    /// from now on – never free.
+    Ramdisk,
     /// Everything else: firmware runtime services, device memory, broken RAM.
     Reserved,
 }
 
 impl MemoryKind {
-    pub const ALL: [MemoryKind; 10] = [
+    pub const ALL: [MemoryKind; 11] = [
         MemoryKind::Usable,
         MemoryKind::Kernel,
         MemoryKind::BootInfo,
@@ -145,6 +179,7 @@ impl MemoryKind {
         MemoryKind::CoreStartup,
         MemoryKind::AcpiReclaimable,
         MemoryKind::AcpiNvs,
+        MemoryKind::Ramdisk,
         MemoryKind::Reserved,
     ];
 
@@ -165,6 +200,7 @@ impl MemoryKind {
             MemoryKind::CoreStartup => "core startup",
             MemoryKind::AcpiReclaimable => "ACPI (reclaimable)",
             MemoryKind::AcpiNvs => "ACPI NVS",
+            MemoryKind::Ramdisk => "ramdisk",
             MemoryKind::Reserved => "reserved",
         }
     }

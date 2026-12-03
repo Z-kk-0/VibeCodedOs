@@ -1,0 +1,7 @@
+[package]
+name = "strata"
+version = "0.1.0"
+edition = "2024"
+description = "Hematite's file system format: copy-on-write layers, two alternating superblocks"
+
+[dependencies]

@@ -30,6 +30,12 @@ impl Error {
             abi::ERROR_REVOKED => "revoked",
             abi::ERROR_BAD_ARGUMENT => "bad argument",
             abi::ERROR_NO_DEVICE => "no such device",
+            abi::ERROR_NOT_FOUND => "not found",
+            abi::ERROR_EXISTS => "already exists",
+            abi::ERROR_NOT_EMPTY => "not empty",
+            abi::ERROR_NO_SPACE => "the disk is full",
+            abi::ERROR_DENIED => "not allowed",
+            abi::ERROR_DISK => "disk error",
             _ => "unknown error",
         }
     }

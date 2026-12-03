@@ -75,6 +75,15 @@ pub const MEMORY_INFO: u64 = 11;
 /// ended) and interrupts (the answer comes when the line fires). Objects
 /// that answer at once are used with `call`.
 pub const SEND: u64 = 12;
+/// `program_new(memory, length, name)` – the memory object we own becomes a
+/// `Program` (DECISIONS.md, 028): its first `length` bytes (`rsi`) are an
+/// ELF file, `name` (`rdx`, packed like a badge: `badge_from_name`) is what
+/// the kernel calls it. The handle stays the same number but is a program
+/// now; the memory is gone from our address space, so the image can't
+/// change between starts. A broken file is noticed at the first start
+/// (`ERROR_BAD_PROGRAM`). Like any program, it gets only the handles its
+/// starter passes – making one grants nothing.
+pub const PROGRAM_NEW: u64 = 13;
 
 /// "No handle" in handle registers.
 pub const NO_HANDLE: u64 = u64::MAX;
@@ -291,8 +300,21 @@ pub const ERROR_REVOKED: u64 = u64::MAX - 11;
 pub const ERROR_BAD_ARGUMENT: u64 = u64::MAX - 12;
 /// The machine doesn't have that device (e.g. no screen).
 pub const ERROR_NO_DEVICE: u64 = u64::MAX - 13;
+/// Files (DECISIONS.md, 028): no such name.
+pub const ERROR_NOT_FOUND: u64 = u64::MAX - 14;
+/// That name is taken.
+pub const ERROR_EXISTS: u64 = u64::MAX - 15;
+/// A directory that still has something in it.
+pub const ERROR_NOT_EMPTY: u64 = u64::MAX - 16;
+/// The disk is full.
+pub const ERROR_NO_SPACE: u64 = u64::MAX - 17;
+/// The handle doesn't carry the right for that (e.g. writing through a
+/// read-only one).
+pub const ERROR_DENIED: u64 = u64::MAX - 18;
+/// The disk failed, or holds something broken.
+pub const ERROR_DISK: u64 = u64::MAX - 19;
 
-const LOWEST_ERROR: u64 = ERROR_NO_DEVICE;
+const LOWEST_ERROR: u64 = ERROR_DISK;
 
 pub fn is_error(result: u64) -> bool {
     result >= LOWEST_ERROR
@@ -417,7 +439,12 @@ mod tests {
 
     #[test]
     fn every_error_counts_as_an_error() {
-        for error in [ERROR_UNKNOWN_CALL, ERROR_BAD_HANDLE, ERROR_NO_DEVICE] {
+        for error in [
+            ERROR_UNKNOWN_CALL,
+            ERROR_BAD_HANDLE,
+            ERROR_NO_DEVICE,
+            ERROR_DISK,
+        ] {
             assert!(is_error(error));
         }
         assert!(!is_error(0));

@@ -1,10 +1,10 @@
-//! The shell (DECISIONS.md, 026, 027): reads lines from the terminal and
-//! starts programs – but only the ones it holds a handle to.
+//! The shell (DECISIONS.md, 026, 027, 028): reads lines from the terminal,
+//! starts programs and works with files – but only where it holds a handle.
 //!
 //! A shell elsewhere searches a `PATH` and may run any file it finds. This
-//! one has nothing to search: `init` gave it a `Program` handle for each
-//! program it may start, plus a page with their names, and that is all
-//! that exists for it. `help` lists exactly that.
+//! one holds two directories and nothing else: `/bin`, read-only – the
+//! programs it may start, loaded from the disk each time – and its home,
+//! to read and write (`files.rs`). `help` lists what is in `/bin`.
 //!
 //! A started program gets a copy of our terminal handle as its handle 0 –
 //! where `println!` goes – so its output appears on the screen, not in the
@@ -21,26 +21,28 @@
 //! for the next line, for the next Ctrl+C and for the end of every program
 //! it started; whichever comes first, the answer's tag says what it is.
 //!
-//! Handles: 0 = terminal, 1 = directory, 2 = the names of the programs
-//! (a page: one name per line), 3, 4, … = those programs, in that order.
+//! Handles: 0 = terminal, 1 = directory, 2 = `/bin`, 3 = home.
 
 #![no_std]
 #![no_main]
 
 extern crate alloc;
 
+mod files;
 mod programs;
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use programs::{Program, describe};
+use files::Place;
+use programs::{describe, takes_arguments};
+use userlib::files::Directory;
 use userlib::terminal::{clear, line_in, request_line, watch_interrupt};
-use userlib::{Answer, Ended, Handle, Incoming, Mailbox, Memory, Pending, exit, println};
-use userlib::{sleep, stop, watch};
+use userlib::{Answer, Ended, Error, Handle, Incoming, Mailbox, Memory, Pending, abi, exit};
+use userlib::{println, sleep, stop, watch};
 
 const TERMINAL: Handle = Handle(0);
-const NAMES: Handle = Handle(2);
-const FIRST_PROGRAM: u64 = 3;
+const BIN: Handle = Handle(2);
+const HOME: Handle = Handle(3);
 
 /// What an answer in our mailbox is about.
 const LINE: u64 = 1;
@@ -57,7 +59,8 @@ struct Job {
 }
 
 struct Shell {
-    programs: Vec<Program>,
+    bin: Directory,
+    place: Place,
     mailbox: Mailbox,
     /// The line we asked the terminal for; it holds the page lent for it.
     line: Option<Pending>,
@@ -70,14 +73,12 @@ struct Shell {
 
 #[unsafe(no_mangle)]
 extern "C" fn _start() -> ! {
-    let Some(programs) = programs_given() else {
-        exit(1)
-    };
     let (Ok(page), Ok(mailbox)) = (Memory::new(1), Mailbox::new()) else {
         exit(2)
     };
     let mut shell = Shell {
-        programs,
+        bin: Directory(BIN),
+        place: Place::new(Directory(HOME)),
         mailbox,
         line: None,
         page: Some(page),
@@ -181,7 +182,6 @@ impl Shell {
         match command {
             "" => {}
             "help" => self.help(),
-            "echo" => println!("{arguments}"),
             "clear" => {
                 if let Err(error) = clear(TERMINAL) {
                     println!("cannot clear: {error:?}");
@@ -189,32 +189,57 @@ impl Shell {
             }
             "jobs" => self.list_jobs(),
             "stop" => self.stop_job(arguments),
+            "pwd" => self.place.pwd(),
+            "cd" => self.place.cd(arguments),
+            "ls" => self.place.ls(arguments),
+            "echo" => match arguments.split_once('>') {
+                Some((text, rest)) => {
+                    let (append, name) = match rest.strip_prefix('>') {
+                        Some(name) => (true, name),
+                        None => (false, rest),
+                    };
+                    match name.trim() {
+                        "" => println!("echo: > needs a file name."),
+                        name => self.place.write(name, text.trim(), append),
+                    }
+                }
+                None => println!("{arguments}"),
+            },
+            "cat" | "mkdir" | "rm" if arguments.is_empty() => {
+                println!("{command}: which one? Give a name.");
+            }
+            "cat" => self.place.cat(arguments),
+            "mkdir" => self.place.mkdir(arguments),
+            "rm" => self.place.rm(arguments),
             name => self.start(name, arguments, background),
         }
     }
 
     fn help(&self) {
         println!("Commands: help, clear, echo <text>, jobs, stop <job>.");
-        let names: Vec<&str> = self
-            .programs
-            .iter()
-            .map(|program| program.name.as_str())
-            .collect();
-        println!("Programs I may start: {}.", names.join(", "));
+        println!("Files: ls, cat, echo <text> > file (>> appends), mkdir, rm, cd, pwd.");
+        match self.bin.list() {
+            Ok(programs) => {
+                let names: Vec<&str> = programs.iter().map(|entry| entry.name.as_str()).collect();
+                println!("Programs I may start: {}.", names.join(", "));
+            }
+            Err(error) => println!("cannot list my programs: {error:?}"),
+        }
         println!("'name &' runs one in the background; Ctrl+C stops the one in front.");
         println!("Nothing else exists for me - init decided.");
     }
 
     fn start(&mut self, name: &str, arguments: &str, background: bool) {
-        let Some(program) = self.programs.iter().find(|program| program.name == name) else {
-            println!("{name}: no such command or program. 'help' lists them.");
-            return;
-        };
-        if !arguments.is_empty() && !program.takes_arguments() {
+        if !arguments.is_empty() && !takes_arguments(name) {
             println!("{name} takes no arguments - ignored them.");
         }
-        let child = match program.start(arguments) {
+        let child = match programs::start(&self.bin, name, arguments) {
             Ok(child) => child,
+            // A name that isn't in /bin (or isn't a name at all).
+            Err(Error(abi::ERROR_NOT_FOUND | abi::ERROR_BAD_ARGUMENT | abi::ERROR_WRONG_KIND)) => {
+                println!("{name}: no such command or program. 'help' lists them.");
+                return;
+            }
             Err(error) => {
                 println!("{name}: cannot start it: {error:?}");
                 return;
@@ -278,24 +303,4 @@ fn how(answer: &Answer) -> String {
         Ok(reply) => describe(Ended::from_words(reply.words)),
         Err(error) => alloc::format!("- lost track of it: {error:?}"),
     }
-}
-
-/// The programs init gave us: names from the page, handles from 3 on.
-fn programs_given() -> Option<Vec<Program>> {
-    let page = Memory::from_start_handle(NAMES).ok()?;
-    let bytes = page.bytes();
-    let length = bytes
-        .iter()
-        .position(|&byte| byte == 0)
-        .unwrap_or(bytes.len());
-    let names = core::str::from_utf8(&bytes[..length]).ok()?;
-    Some(
-        (FIRST_PROGRAM..)
-            .zip(names.lines().filter(|name| !name.is_empty()))
-            .map(|(handle, name)| Program {
-                name: String::from(name),
-                handle: Handle(handle),
-            })
-            .collect(),
-    )
 }

@@ -33,6 +33,7 @@ fn kernel_main(boot_info: &'static BootInfo) -> ! {
         "BootInfo pointer is garbage"
     );
     let screen = boot_info.framebuffer;
+    let disk = boot_info.ramdisk;
     println!("\nHematite kernel: the firmware is gone, the machine is ours.");
 
     arch::init();
@@ -94,7 +95,7 @@ fn kernel_main(boot_info: &'static BootInfo) -> ! {
         ),
         None => println!("No route for the keyboard's interrupt: nobody will hear keys."),
     }
-    ipc::check(screen);
+    ipc::check(screen, disk);
 
     println!("Hematite kernel ready.");
 

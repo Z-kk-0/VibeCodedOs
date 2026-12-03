@@ -1,6 +1,6 @@
 //! Starting a user program in its own address space (DECISIONS.md, 018).
 
-use super::context::TaskContext;
+use super::context::{TaskContext, TaskName};
 use super::spawn_context;
 use crate::ipc::{Capability, Process};
 use crate::memory::{AddressSpace, physical_to_pointer};
@@ -32,7 +32,7 @@ pub type Error = &'static str;
 /// Loads `file` (an ELF executable) as a new user program and schedules it.
 /// It starts with `handles` as handles 0, 1, 2, … (DECISIONS.md, 020).
 pub fn spawn_program(
-    name: &'static str,
+    name: TaskName,
     file: &[u8],
     handles: impl IntoIterator<Item = Capability>,
 ) -> Result<TaskId, Error> {
@@ -47,7 +47,7 @@ pub fn spawn_program(
 /// Loads `file` as a user program with no handles yet, ready to be
 /// scheduled – without taking the scheduler lock, so IPC (which holds it)
 /// can start programs too.
-pub fn load_program(name: &'static str, file: &[u8]) -> Result<TaskContext, Error> {
+pub fn load_program(name: TaskName, file: &[u8]) -> Result<TaskContext, Error> {
     let elf = ElfFile::parse(file)?;
     let span = elf.load_span()?;
     let mut image = vec![0u8; (span.end - span.start) as usize];

@@ -11,7 +11,7 @@
 use crate::console::Console;
 use crate::uefi::{BootServices, Handle, MemoryDescriptor, MemoryType};
 use boot_info::{
-    BootInfo, Framebuffer, MemoryKind, MemoryRegion, PHYSICAL_MEMORY_WINDOW, RegionList,
+    BootInfo, Framebuffer, MemoryKind, MemoryRegion, PHYSICAL_MEMORY_WINDOW, Ramdisk, RegionList,
 };
 use core::mem::size_of;
 
@@ -27,6 +27,7 @@ pub struct Platform {
     pub acpi_root: u64,
     pub core_startup: u64,
     pub framebuffer: Framebuffer,
+    pub ramdisk: Ramdisk,
 }
 
 pub struct Handoff {
@@ -180,6 +181,7 @@ fn write_boot_info(
             platform.acpi_root,
             platform.core_startup,
             platform.framebuffer,
+            platform.ramdisk,
         ))
     };
     PHYSICAL_MEMORY_WINDOW + area_physical
@@ -197,6 +199,7 @@ fn kind_of(memory_type: MemoryType) -> MemoryKind {
         MemoryType::HEMATITE_BOOT_INFO => MemoryKind::BootInfo,
         MemoryType::HEMATITE_PAGE_TABLES => MemoryKind::PageTables,
         MemoryType::HEMATITE_CORE_STARTUP => MemoryKind::CoreStartup,
+        MemoryType::HEMATITE_RAMDISK => MemoryKind::Ramdisk,
         MemoryType::ACPI_RECLAIM => MemoryKind::AcpiReclaimable,
         MemoryType::ACPI_NVS => MemoryKind::AcpiNvs,
         _ => MemoryKind::Reserved,

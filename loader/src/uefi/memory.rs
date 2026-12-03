@@ -20,6 +20,7 @@ impl MemoryType {
     pub const HEMATITE_BOOT_INFO: Self = Self(0x8000_0001);
     pub const HEMATITE_PAGE_TABLES: Self = Self(0x8000_0002);
     pub const HEMATITE_CORE_STARTUP: Self = Self(0x8000_0003);
+    pub const HEMATITE_RAMDISK: Self = Self(0x8000_0004);
 }
 
 /// Where `AllocatePages` may place an allocation.

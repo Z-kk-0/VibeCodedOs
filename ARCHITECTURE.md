@@ -20,6 +20,8 @@ UEFI firmware (OVMF in QEMU)
        ├─ finds the ACPI root pointer, reserves 2 pages below 1 MiB
        │  where the other cores will start                               loader/src/main.rs
        ├─ finds the screen: GOP's current mode → framebuffer             loader/src/screen.rs
+       ├─ finds the disk: the first Block I/O device holding Strata,
+       │  read whole into memory (the ramdisk)                           loader/src/disk.rs
        ├─ allocates the handoff buffers, peeks at the memory map         loader/src/handoff.rs
        ├─ builds page tables: kernel (W^X), physical memory window       loader/src/address_space.rs,
        │  (2 MiB without RAM: uncached; framebuffer left out),           loader/src/window.rs, paging/
@@ -52,16 +54,19 @@ UEFI firmware (OVMF in QEMU)
               │  stacks must have sent TLB shootdowns                     task/checks.rs
               ├─ device interrupts: ACPI MADT → I/O APICs, every line     kernel/src/arch/io_apic.rs
               │  masked; only IRQ 1 (keyboard) routed, to core 1
-              ├─ ipc::check: starts only `init` (console, 14 Program     kernel/src/ipc/checks.rs
-              │  handles, the screen as a Device, the keyboard's ports
-              │  and interrupt), waits for its exit                      programs/init
+              ├─ ipc::check: starts only `init` (console, 3 Program        kernel/src/ipc/checks.rs
+              │  handles: log, ramdisk, fs; the screen and the disk as
+              │  Devices, the keyboard's ports and interrupt), waits for it  programs/init
               │    init: endpoints, badged sending ends, starts log,
-              │    dir, vandal, hello, owner, giver, shout, intruder,
+              │    ramdisk (gets the disk) and fs (mounts Strata on it);
+              │    loads every other program from /system and /bin;
+              │    starts dir, vandal, hello, owner, giver, shout, intruder,
               │    display (gets the screen), paint (draws through it);
               │    checks how each test program ended; then terminal,
-              │    keyboard (gets the keyboard's handles) and shell → exit 0 / n
-              │  afterwards: log, dir, shout, display, keyboard, terminal
-              │  and shell keep running
+              │    keyboard (gets the keyboard's handles) and shell (gets
+              │    /bin read-only and /home) → exit 0 / n
+              │  afterwards: log, ramdisk, fs, dir, shout, display,
+              │  keyboard, terminal and shell keep running
               ├─ "Hematite kernel ready."   ← the boot test looks for this line
               └─ the boot task ends: from now on only idle tasks (hlt) run
                  in the kernel, everything else is user programs
@@ -146,6 +151,14 @@ interrupt *is* the reply – or posts the answer to the mailbox it named with `s
 the `in`/`out` for the ports asked for, up to four per call. `keyboard` holds both for the keyboard controller and
 calls `terminal` with each key (`userlib::keyboard`).
 
+Files (DECISIONS 028): the loader reads the disk image (`build/disk.img`, made by `xtask` with the
+`strata` crate) into memory; the kernel hands it to `init` as a `Device`. `ramdisk` serves its
+blocks, `fs` runs Strata on top: copy-on-write, two alternating superblocks, so every change is one
+atomic commit. A file or directory handle is a sending end of `fs`'s endpoint whose badge names the
+node and the rights; `OPEN`/`CREATE` by name mint new ones, there is no `..` and no path.
+`program_new` turns a memory object holding an ELF into a `Program` handle – that is how `init`
+starts everything but the boot chain (`kernel/src/programs.rs`: init, log, ramdisk, fs).
+
 The shell (DECISIONS 026) reads lines from the terminal (`userlib::terminal`) and starts the
 programs init gave it a handle for, each with a copy of the terminal as handle 0: the terminal
 speaks the log's protocol, so their `println!` lands on the screen. It waits in its mailbox for
@@ -153,7 +166,9 @@ the next line, the next Ctrl+C and every program's end at once (DECISIONS 027).
 
 | Program | Kind | Handles it starts with | What it proves |
 |---|---|---|---|
-| `init` | first program | 0 console, 1–15 programs, 16 screen, 17 keyboard ports, 18 keyboard interrupt | user space wires itself up |
+| `init` | first program | 0 console, 1–3 programs (log, ramdisk, fs), 4 screen, 5 disk, 6 keyboard ports, 7 keyboard interrupt | user space wires itself up; programs come from the disk |
+| `ramdisk` | driver, service | 0 log, 1 block endpoint (receive), 2 disk (device) | blocks over IPC with lent pages |
+| `fs` | service | 0 log, 1 files endpoint (receive), 2 block device (sending end to `ramdisk`) | Strata: copy-on-write files; directories and files as badged handles |
 | `log` | service | 0 log endpoint (receive), 1 console | the only one that can print |
 | `dir` (`directory`) | service | 0 log, 1 directory endpoint (receive) | names; parked lookups (reply handles) |
 | `shout` | service | 0 log, 1 directory (registers itself) | `&mut` borrow and move work |
@@ -166,7 +181,7 @@ the next line, the next Ctrl+C and every program's end at once (DECISIONS 027).
 | `paint` | program | 0 log, 1 directory | drawing through `display` with lent memory (the boot test's screenshot checks it) |
 | `keyboard` | driver | 0 log, 1 ports 0x60/0x64, 2 IRQ 1, 3 keys (sending end to `terminal`) | interrupts as answers in its mailbox; port I/O through a handle |
 | `terminal` | service | 0 log, 1 directory, 2 terminal endpoint (receive) | typing shows up on the screen; line editing, history; output and lines for the shell |
-| `shell` | program | 0 terminal, 1 directory, 2 program names, 3… programs (hello, count, ask, intruder, giver, paint) | a capability shell: it can start only what it holds; programs' output goes where their handle 0 points; jobs, Ctrl+C; waits for everything at once |
+| `shell` | program | 0 terminal, 1 directory, 2 `/bin` (read-only), 3 `/home` | a capability shell: it can start only what is in its `/bin` and see only its home; `ls`, `cat`, `echo >`, `mkdir`, `rm`, `cd`; programs' output goes where their handle 0 points; jobs, Ctrl+C; waits for everything at once |
 | `count` | program | 0 output, 1 arguments (page of text) | arguments as a handle; something to run in the background and to stop |
 | `ask` | program | 0 terminal | waits for a reply (a line) – and can be stopped all the same |
 
@@ -178,6 +193,7 @@ the next line, the next Ctrl+C and every program's end at once (DECISIONS 027).
 | `kernel` | `x86_64-unknown-none` | The kernel. Everything CPU-specific is in `kernel/src/arch/`. |
 | `boot_info` | both + host | The loader→kernel contract: `BootInfo` (memory regions, ACPI root, core startup pages, framebuffer), address space layout. No UEFI types. |
 | `acpi` | any + host | Just enough ACPI to find the CPU cores and the interrupt wiring (I/O APICs, ISA overrides): RSDP → XSDT/RSDT → MADT, checksums. Memory access via a trait. Unit-tested. |
+| `strata` | any + host | The file system format: copy-on-write nodes and directories over a `Disk` trait, mount, commit, crash-tested. Used by `fs` and by `xtask` to build the disk image. |
 | `elf` | any + host | Pure ELF parsing/loading/relocation, segment permissions. Unit-tested on the host. |
 | `paging` | any + host | 4-level page tables: map 4 KiB/2 MiB pages with permissions and caching, translate, clear. Memory access via a trait. Unit-tested. |
 | `frame_table` | any + host | Physical frame bookkeeping: state per frame, O(1) free list. Unit-tested. |
@@ -186,9 +202,9 @@ the next line, the next Ctrl+C and every program's end at once (DECISIONS 027).
 | `x86` | any + host | x86_64 formats as data (descriptors, exceptions, APIC/PIT registers, xAPIC and x2APIC IPIs, I/O APIC redirection entries, the page attribute table). Unit-tested. |
 | `capability` | any + host | Handle tables (index + generation) and the mapping area for memory objects. Unit-tested. |
 | `abi` | any + host | Kernel ↔ program contract: system call vector, numbers, registers, attach modes, error codes, badges, device info (pixel formats), port operations. |
-| `userlib` | `x86_64-unknown-none` | What programs link against: typed IPC (`Memory`, `Attach`, `call`…; `Mailbox`, `send` and `Pending` for waiting on several things), `spawn`/`wait`/`watch`, opening devices, interrupts and ports, the directory, display, keyboard and terminal protocols, a 5×7 font, a heap (`alloc`), `println!`, panic handler. |
-| `programs/*` | `x86_64-unknown-none` | User programs and services, embedded into the kernel (table above). |
-| `xtask` | host | Build tool: `cargo xtask build / run / boot-test / test`; types on the emulated keyboard and checks QEMU screenshots. |
+| `userlib` | `x86_64-unknown-none` | What programs link against: typed IPC (`Memory`, `Attach`, `call`…; `Mailbox`, `send` and `Pending` for waiting on several things), `spawn`/`wait`/`watch`, opening devices, interrupts and ports, the directory, display, keyboard, terminal, block and files protocols, `program_new`, a 5×7 font, a heap (`alloc`), `println!`, panic handler. |
+| `programs/*` | `x86_64-unknown-none` | User programs and services (table above): the boot chain embedded into the kernel, the rest on the disk image. |
+| `xtask` | host | Build tool: `cargo xtask build / run / boot-test / test`; builds the disk image; types on the emulated keyboard and checks QEMU screenshots. |
 
 Rule of thumb: logic that is "bytes in, bytes out" goes into a host-testable crate with unit tests;
 code that executes privileged instructions stays in `kernel`/`loader` and is covered by the
@@ -226,6 +242,9 @@ Done:
 - [x] Waiting for several things at once: `send` with answers in a mailbox – replies, children's
       ends, interrupts; lent memory outlives its lender; stopping cuts even a reply wait short
       (DECISIONS 027)
+- [x] Files: Strata (own copy-on-write format, crash-tested), loaded by the loader as a ramdisk,
+      `ramdisk` and `fs` services, directories and files as handles, programs loaded from disk,
+      file commands in the shell (DECISIONS 028)
 
 Next: decided together with the owner – candidates are the open `design` and `idea` issues.
 
@@ -242,7 +261,10 @@ known limits below, `idea` for things worth considering.
 - Tasks: no priorities. Tasks block only for sleeping and IPC.
 - Kernel bugs (DECISIONS 024): contained to their task only where interrupts were on (no lock
   held); a contained task leaks what its kernel stack owned. Anything else stops the machine.
-- Programs: one task per program, embedded in the kernel (no file system).
+- Programs: one task per program. Only the boot chain is in the kernel; the rest needs the disk.
+- Files (DECISIONS 028): the disk lives in RAM – changes are gone at reboot. No paths, no rename,
+  no cache; `fs` serves one request at a time, one block per call. Mount walks the whole disk.
+- Lock order: nothing may touch the heap while holding the page table lock (the heap takes it).
 - IPC (DECISIONS 020–022): memory objects ≤ 256 MiB; directory names are first come, first served.
 - Upper-half top-level page table entries must all exist before the first program starts
   (they're copied, not shared) – `paging::map` panics otherwise; today all do.
@@ -255,4 +277,4 @@ known limits below, `idea` for things worth considering.
   terminal take turns for lines.
 - Frames are handed out one at a time; nothing allocates physically contiguous blocks yet.
 - Only tested in QEMU (q35). Real hardware: untested.
-- `cargo xtask` firmware/QEMU discovery is tested on Windows only; Linux/macOS paths are best effort.
+- `cargo xtask` firmware/QEMU discovery is tested on Windows and Linux (Mint); macOS paths are best effort.

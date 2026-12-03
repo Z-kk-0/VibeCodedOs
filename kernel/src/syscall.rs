@@ -40,6 +40,10 @@ pub fn handle(frame: &mut InterruptFrame) -> *mut InterruptFrame {
             task::with_tasks(|tasks, core| ipc::revoke(tasks, core, frame));
             Next::Continue
         }
+        abi::PROGRAM_NEW => {
+            task::with_tasks(|tasks, core| ipc::program_new(tasks, core, frame));
+            Next::Continue
+        }
         abi::MEMORY_INFO => {
             task::with_tasks(|tasks, core| ipc::memory_info(tasks, core, frame));
             Next::Continue

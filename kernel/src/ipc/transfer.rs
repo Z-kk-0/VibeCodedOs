@@ -106,7 +106,9 @@ fn plan(process: &Process, attachment: Attachment, phase: Phase) -> Result<Plan,
         (Capability::Endpoint(endpoint), Mode::Copy) => {
             Ok(Plan::Copy(Capability::Endpoint(endpoint.copy())))
         }
-        (Capability::Program(program), Mode::Copy) => Ok(Plan::Copy(Capability::Program(*program))),
+        (Capability::Program(program), Mode::Copy) => {
+            Ok(Plan::Copy(Capability::Program(program.clone())))
+        }
         (_, Mode::Copy) => Err(abi::ERROR_WRONG_KIND), // one console, one reply, one child
         (_, Mode::Move) => Ok(Plan::Move),
         (_, Mode::LendShared | Mode::LendExclusive) => Err(abi::ERROR_WRONG_KIND),

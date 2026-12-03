@@ -1,8 +1,9 @@
 //! Starting programs and waiting for them (DECISIONS.md, 021, 022, 027).
 
-use crate::ipc::{Attach, Error, Handle, call, call_timeout};
+use crate::ipc::{Attach, Error, Handle, call, call_timeout, check};
 use crate::mailbox::{Mailbox, Pending, Send};
 use crate::memory::Memory;
+use crate::system_call::{Registers, system_call};
 
 /// How a handle goes to a new program.
 pub enum Pass {
@@ -50,6 +51,23 @@ pub fn spawn<const N: usize>(program: Handle, handles: [Pass; N]) -> Result<Hand
         }
     }
     reply.handle.ok_or(Error(abi::ERROR_WRONG_KIND))
+}
+
+/// Turns `memory` into a program (DECISIONS.md, 028): its first `length`
+/// bytes are an ELF file. The kernel calls it `name` (at most 8 bytes are
+/// kept). Start it with `spawn`, as often as you like.
+pub fn program_new(memory: Memory, length: usize, name: &str) -> Result<Handle, Error> {
+    let handle = memory.handle();
+    let result = system_call(Registers {
+        rax: abi::PROGRAM_NEW,
+        rdi: handle.0,
+        rsi: length as u64,
+        rdx: abi::badge_from_name(name),
+        ..Registers::default()
+    });
+    check(result.rax)?;
+    core::mem::forget(memory); // the handle is a program now
+    Ok(handle)
 }
 
 /// Waits until the child has ended.

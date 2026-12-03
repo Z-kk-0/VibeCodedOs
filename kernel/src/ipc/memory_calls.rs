@@ -1,10 +1,12 @@
-//! The memory system calls: making a memory object and giving a handle up.
+//! The memory system calls: making a memory object, giving a handle up,
+//! and turning memory into a program.
 
 use super::delivery::destroy;
-use super::message::{Delivery, Received, write_error};
-use super::object::{self, Capability, OwnedMemory};
+use super::message::{Delivery, Received, write_error, write_handle};
+use super::object::{self, Capability, Image, OwnedMemory, ProgramCapability};
 use super::transfer::process;
 use crate::arch::InterruptFrame;
+use crate::task::TaskName;
 use crate::task::Tasks;
 use capability::Handle;
 use scheduling::CoreId;
@@ -114,6 +116,47 @@ pub fn memory_info(tasks: &mut Tasks, core: CoreId, frame: &mut InterruptFrame) 
             status: None,
         }
         .write_to(frame),
+        Err(error) => write_error(frame, error),
+    }
+}
+
+/// `program_new(memory, length, name)` (DECISIONS.md, 028).
+pub fn program_new(tasks: &mut Tasks, core: CoreId, frame: &mut InterruptFrame) {
+    let me = tasks.current_id(core);
+    let (handle, length, name) = (Handle(frame.rdi), frame.rsi, frame.rdx);
+    let result = process(tasks, me)
+        .map_err(|_| abi::ERROR_WRONG_KIND)
+        .and_then(|process| {
+            let owned = match process.handles.get(handle) {
+                Some(Capability::Memory(owned)) => owned,
+                Some(_) => return Err(abi::ERROR_WRONG_KIND),
+                None => return Err(abi::ERROR_BAD_HANDLE),
+            };
+            if owned.lent {
+                return Err(abi::ERROR_BUSY);
+            }
+            if !owned.memory.is_ram() {
+                return Err(abi::ERROR_WRONG_KIND); // a device is no program
+            }
+            if length == 0 || length > owned.memory.pages() * paging::PAGE_SIZE {
+                return Err(abi::ERROR_TOO_LONG);
+            }
+            let name = abi::name_from_badge(name);
+            let name = core::str::from_utf8(name.as_bytes()).map_err(|_| abi::ERROR_NOT_UTF8)?;
+            let program = ProgramCapability {
+                name: TaskName::from(name),
+                image: Image::Memory {
+                    memory: owned.memory.clone(),
+                    length: length as usize,
+                },
+            };
+            let (address, pages) = (owned.address, owned.memory.pages() as usize);
+            process.release_pages(address, pages);
+            *process.handles.get_mut(handle).expect("checked above") = Capability::Program(program);
+            Ok(())
+        });
+    match result {
+        Ok(()) => write_handle(frame, handle),
         Err(error) => write_error(frame, error),
     }
 }

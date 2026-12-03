@@ -18,49 +18,34 @@
 //! through the terminal's endpoint. The terminal starts only after paint is
 //! done, so its strip lands on top of the picture.
 //!
-//! The shell (DECISIONS.md, 026) reads its commands from the terminal, and
-//! may start exactly the programs init gives it a copy of: `SHELL_PROGRAMS`.
+//! The shell (DECISIONS.md, 026) reads its commands from the terminal. It
+//! gets two directories (028): `/bin`, read-only – what it may start – and
+//! `/home`, to read and write. The rest of the disk doesn't exist for it.
 //!
-//! Handles: 0 = console, 1–15 = the programs log, dir, shout, vandal,
-//! hello, owner, giver, intruder, display, paint, keyboard, terminal,
-//! shell, count, ask; 16 = the screen (device); 17, 18 = the keyboard's
-//! ports and interrupt.
+//! Only the boot chain is built into the kernel (DECISIONS.md, 028): log,
+//! ramdisk and fs. Init starts those first, then loads every other program
+//! from the disk – `/system` for services and checks, `/bin` for the rest.
+//!
+//! Handles: 0 = console, 1–3 = the programs log, ramdisk, fs; 4 = the
+//! screen, 5 = the disk (devices); 6, 7 = the keyboard's ports and
+//! interrupt.
 
 #![no_std]
 #![no_main]
 
+use userlib::files::{self, Directory, RIGHT_READ, RIGHTS_ALL, load_program};
 use userlib::set_log;
 use userlib::{Ended, Error, Handle, Memory, Pass, abi, endpoint_new, exit, mint, println};
 use userlib::{spawn, wait};
 
 const CONSOLE: Handle = Handle(0);
 const LOG: Handle = Handle(1);
-const DIRECTORY: Handle = Handle(2);
-const SHOUT: Handle = Handle(3);
-const VANDAL: Handle = Handle(4);
-const HELLO: Handle = Handle(5);
-const OWNER: Handle = Handle(6);
-const GIVER: Handle = Handle(7);
-const INTRUDER: Handle = Handle(8);
-const DISPLAY: Handle = Handle(9);
-const PAINT: Handle = Handle(10);
-const KEYBOARD: Handle = Handle(11);
-const TERMINAL: Handle = Handle(12);
-const SHELL: Handle = Handle(13);
-const COUNT: Handle = Handle(14);
-const ASK: Handle = Handle(15);
-const SCREEN: Handle = Handle(16);
-const KEYBOARD_PORTS: Handle = Handle(17);
-const KEYBOARD_INTERRUPT: Handle = Handle(18);
-/// What the shell may start – nothing else exists for it.
-const SHELL_PROGRAMS: [(&str, Handle); 6] = [
-    ("hello", HELLO),
-    ("count", COUNT),
-    ("ask", ASK),
-    ("intruder", INTRUDER),
-    ("giver", GIVER),
-    ("paint", PAINT),
-];
+const RAMDISK: Handle = Handle(2);
+const FS: Handle = Handle(3);
+const SCREEN: Handle = Handle(4);
+const DISK: Handle = Handle(5);
+const KEYBOARD_PORTS: Handle = Handle(6);
+const KEYBOARD_INTERRUPT: Handle = Handle(7);
 /// The CPU exception the attackers must be stopped by.
 const PAGE_FAULT: u64 = 14;
 /// Handed to hello at its start, in a page of its own.
@@ -81,8 +66,16 @@ extern "C" fn _start() -> ! {
     let terminal_for_keyboard = terminal_for("keyboard");
     let terminal_for_shell = terminal_for("shell");
 
+    let disk = must(endpoint_new(), 24);
+    let disk_for_fs = must(mint(disk, abi::badge_from_name("fs")), 25);
+    let files = must(endpoint_new(), 26);
+    // The whole disk, to read and write: ours alone, it ends with us.
+    let root = Directory(must(mint(files, files::badge(files::ROOT, RIGHTS_ALL)), 27));
+
     let my_log = log_for("init");
     let [
+        log_ramdisk,
+        log_fs,
         log_dir,
         log_shout,
         log_vandal,
@@ -95,8 +88,8 @@ extern "C" fn _start() -> ! {
         log_keyboard,
         log_terminal,
     ] = [
-        "dir", "shout", "vandal", "hello", "owner", "giver", "intruder", "display", "paint",
-        "keyboard", "terminal",
+        "ramdisk", "fs", "dir", "shout", "vandal", "hello", "owner", "giver", "intruder",
+        "display", "paint", "keyboard", "terminal",
     ]
     .map(log_for);
     let [
@@ -114,24 +107,70 @@ extern "C" fn _start() -> ! {
 
     must(spawn(LOG, [Pass::Move(log), Pass::Move(CONSOLE)]), 7);
     set_log(my_log);
-    println!("Started the log; now the others, each with only the handles it needs.");
+    println!(
+        "Started the log; now the disk, then the others - each with only the handles it needs."
+    );
     must(
-        spawn(DIRECTORY, [Pass::Move(log_dir), Pass::Move(directory)]),
+        spawn(
+            RAMDISK,
+            [Pass::Move(log_ramdisk), Pass::Move(disk), Pass::Move(DISK)],
+        ),
+        28,
+    );
+    must(
+        spawn(
+            FS,
+            [
+                Pass::Move(log_fs),
+                Pass::Move(files),
+                Pass::Move(disk_for_fs),
+            ],
+        ),
+        29,
+    );
+    let system = must(root.open_directory("system", RIGHT_READ), 30);
+    let bin = must(root.open_directory("bin", RIGHT_READ), 31);
+    let [
+        dir_program,
+        shout_program,
+        vandal_program,
+        owner_program,
+        display_program,
+        keyboard_program,
+        terminal_program,
+        shell_program,
+    ] = [
+        "dir", "shout", "vandal", "owner", "display", "keyboard", "terminal", "shell",
+    ]
+    .map(|name| must(load_program(&system, name), 32));
+    let [
+        hello_program,
+        giver_program,
+        intruder_program,
+        paint_program,
+    ] = ["hello", "giver", "intruder", "paint"].map(|name| must(load_program(&bin, name), 33));
+    println!("Loaded 12 programs from the disk.");
+
+    must(
+        spawn(dir_program, [Pass::Move(log_dir), Pass::Move(directory)]),
         8,
     );
     let vandal = must(
-        spawn(VANDAL, [Pass::Move(log_vandal), Pass::Move(vandal)]),
+        spawn(vandal_program, [Pass::Move(log_vandal), Pass::Move(vandal)]),
         9,
     );
     let mut greeting = must(Memory::new(1), 15);
     greeting.bytes_mut()[..GREETING.len()].copy_from_slice(GREETING.as_bytes());
     let hello = must(
-        spawn(HELLO, [Pass::Move(log_hello), Pass::Memory(greeting)]),
+        spawn(
+            hello_program,
+            [Pass::Move(log_hello), Pass::Memory(greeting)],
+        ),
         10,
     );
     let owner = must(
         spawn(
-            OWNER,
+            owner_program,
             [
                 Pass::Move(log_owner),
                 Pass::Move(directory_owner),
@@ -141,17 +180,23 @@ extern "C" fn _start() -> ! {
         11,
     );
     let giver = must(
-        spawn(GIVER, [Pass::Move(log_giver), Pass::Move(directory_giver)]),
+        spawn(
+            giver_program,
+            [Pass::Move(log_giver), Pass::Move(directory_giver)],
+        ),
         12,
     );
     must(
-        spawn(SHOUT, [Pass::Move(log_shout), Pass::Move(directory_shout)]),
+        spawn(
+            shout_program,
+            [Pass::Move(log_shout), Pass::Move(directory_shout)],
+        ),
         13,
     );
-    let intruder = must(spawn(INTRUDER, [Pass::Move(log_intruder)]), 14);
+    let intruder = must(spawn(intruder_program, [Pass::Move(log_intruder)]), 14);
     must(
         spawn(
-            DISPLAY,
+            display_program,
             [
                 Pass::Move(log_display),
                 Pass::Move(directory_display),
@@ -161,7 +206,10 @@ extern "C" fn _start() -> ! {
         16,
     );
     let paint = must(
-        spawn(PAINT, [Pass::Move(log_paint), Pass::Move(directory_paint)]),
+        spawn(
+            paint_program,
+            [Pass::Move(log_paint), Pass::Move(directory_paint)],
+        ),
         17,
     );
 
@@ -185,7 +233,7 @@ extern "C" fn _start() -> ! {
     // The picture is on the screen: now the terminal, keyboard and shell.
     must(
         spawn(
-            TERMINAL,
+            terminal_program,
             [
                 Pass::Move(log_terminal),
                 Pass::Move(directory_terminal),
@@ -196,7 +244,7 @@ extern "C" fn _start() -> ! {
     );
     must(
         spawn(
-            KEYBOARD,
+            keyboard_program,
             [
                 Pass::Move(log_keyboard),
                 Pass::Move(KEYBOARD_PORTS),
@@ -206,31 +254,20 @@ extern "C" fn _start() -> ! {
         ),
         21,
     );
-    let mut names = must(Memory::new(1), 22);
-    let mut at = 0;
-    for (name, _) in SHELL_PROGRAMS {
-        names.bytes_mut()[at..at + name.len()].copy_from_slice(name.as_bytes());
-        names.bytes_mut()[at + name.len()] = b'\n';
-        at += name.len() + 1;
-    }
-    let [hello, count, ask, intruder, giver, paint] =
-        SHELL_PROGRAMS.map(|(_, program)| Pass::Copy(program));
+    // The shell may start what is in /bin and work in /home – nothing else.
+    let shell_bin = must(root.open_directory("bin", RIGHT_READ), 22);
+    let home = must(root.open_directory("home", RIGHTS_ALL), 23);
     must(
         spawn(
-            SHELL,
+            shell_program,
             [
                 Pass::Move(terminal_for_shell),
                 Pass::Move(directory_shell),
-                Pass::Memory(names),
-                hello,
-                count,
-                ask,
-                intruder,
-                giver,
-                paint,
+                Pass::Move(shell_bin.into_handle()),
+                Pass::Move(home.into_handle()),
             ],
         ),
-        23,
+        34,
     );
     if failures == 0 {
         println!("All {programs} programs ended as they should. The services keep running.");

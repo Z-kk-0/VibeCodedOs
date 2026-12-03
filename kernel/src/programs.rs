@@ -1,4 +1,7 @@
-//! User programs built into the kernel image, until there is a file system.
+//! The boot chain: the programs built into the kernel image (DECISIONS.md,
+//! 028). Everything else comes from the disk – but something has to read
+//! the disk first: `ramdisk` serves its blocks, `fs` the files on it, `log`
+//! lets them all speak, `init` starts them.
 //! `cargo xtask build` compiles them first and points `HEMATITE_PROGRAMS`
 //! at the folder with the results (default: .cargo/config.toml).
 
@@ -10,17 +13,5 @@ macro_rules! program {
 
 program!(INIT, "init");
 program!(LOG, "log");
-program!(DIRECTORY, "directory");
-program!(SHOUT, "shout");
-program!(VANDAL, "vandal");
-program!(HELLO, "hello");
-program!(OWNER, "owner");
-program!(GIVER, "giver");
-program!(INTRUDER, "intruder");
-program!(DISPLAY, "display");
-program!(PAINT, "paint");
-program!(KEYBOARD, "keyboard");
-program!(TERMINAL, "terminal");
-program!(SHELL, "shell");
-program!(COUNT, "count");
-program!(ASK, "ask");
+program!(RAMDISK, "ramdisk");
+program!(FS, "fs");

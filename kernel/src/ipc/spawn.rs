@@ -81,7 +81,7 @@ fn read_request(tasks: &mut Tasks, me: TaskId, message: &Message) -> Result<Vec<
 
 /// Step 2, no lock held: the slow part.
 pub fn load(request: &Request) -> Result<TaskContext, u64> {
-    task::load_program(request.program.name, request.program.image)
+    task::load_program(request.program.name, &request.program.image.bytes())
         .map_err(|_| abi::ERROR_BAD_PROGRAM)
 }
 

@@ -190,7 +190,16 @@ fn qemu_command(esp: &Path, options: Options) -> Result<Command> {
         ))
         // QEMU presents a plain folder as a FAT disk – no disk image needed.
         .arg("-drive")
-        .arg(format!("format=raw,file=fat:rw:{}", esp.display()));
+        .arg(format!("format=raw,file=fat:rw:{}", esp.display()))
+        // The file system disk (DECISIONS.md, 028). Virtio: the firmware
+        // reads it for the loader, and it's the simplest to drive ourselves.
+        // Read-only while only the loader reads it: a writable image is
+        // locked, and a second QEMU (a test next to `run`) couldn't start.
+        .arg("-drive")
+        .arg(format!(
+            "if=virtio,format=raw,readonly=on,file={}",
+            crate::build::disk_image(esp).display()
+        ));
     Ok(command)
 }
 

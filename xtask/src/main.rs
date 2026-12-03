@@ -1,10 +1,12 @@
 //! Hematite's build tool: `cargo xtask <command>` (alias in .cargo/config.toml).
 //!
-//! Plain Rust with no dependencies, so it runs the same on Windows, Linux
-//! and macOS – no shell scripts to port.
+//! Plain Rust with no dependencies but our own `strata` (to build the disk
+//! image), so it runs the same on Windows, Linux and macOS – no shell
+//! scripts to port.
 
 mod build;
 mod check;
+mod disk;
 mod keyboard;
 mod qemu;
 mod screenshot;
@@ -18,6 +20,7 @@ Usage: cargo xtask <command> [options]
 
 Commands:
   build       Build kernel + loader, lay out the boot partition in build/esp
+              and the disk image build/disk.img
   run         Build and boot in a QEMU window (serial log in this terminal)
   boot-test   Boot headless and check the serial log
   test        Every check: formatting, clippy, unit tests, boot tests

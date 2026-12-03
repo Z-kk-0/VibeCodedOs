@@ -51,18 +51,19 @@ the edges, code and docs in English.
   new small crate (add it to the workspace `members` *and* `default-members`), with unit tests.
 - Code that runs privileged instructions → `kernel/src/arch/` (or `loader/`), covered by boot tests.
 - A new user program → a crate in `programs/` using `userlib`, plus: workspace `members` (not
-  `default-members`), `PROGRAMS` in `xtask/src/build.rs`, a `program!` line in
-  `kernel/src/programs.rs`, an entry in `PROGRAMS` in `kernel/src/ipc/checks.rs` (init gets a
-  `Program` handle for it), and its start in `programs/init` with the handles it gets (document
-  them at the top of its `main.rs`). The device handles (screen, keyboard ports, keyboard
-  interrupt) come right after the programs, so their numbers in `programs/init` move up by one.
-  To make it startable from the shell, add it to `SHELL_PROGRAMS` in `programs/init` and, if it
-  needs more than an output handle, to `start` in `programs/shell/src/programs.rs`.
+  `default-members`), `PROGRAMS` in `xtask/src/build.rs`, and `SYSTEM` (services, init's checks)
+  or `BIN` (what the shell may start) in `xtask/src/disk.rs` – that puts it on the disk image.
+  The kernel isn't touched (only the boot chain – init, log, ramdisk, fs – is embedded). `init`
+  loads it from the disk and starts it with the handles it gets (document them at the top of its
+  `main.rs`). Anything in `/bin` can be started from the shell; if it needs more than an output
+  handle, add it to `start` in `programs/shell/src/programs.rs`.
 - New boot-time behaviour → make sure the boot test still reaches `Hematite kernel ready.`;
   if it can fail silently, print something the boot test can check.
 
 ## Gotchas
 
+- **The disk image is rebuilt by every `cargo xtask build`** (`build/disk.img`): what a running
+  system wrote to its ramdisk is gone at the next boot.
 - **Pixel code is optimized even in debug builds** (workspace `Cargo.toml`, `profile.dev.package`):
   unoptimized, a full redraw of the terminal took ~110 ms. A new program that draws a lot belongs
   in that list.

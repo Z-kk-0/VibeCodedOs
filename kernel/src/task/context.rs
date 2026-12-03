@@ -10,11 +10,48 @@ use core::mem::size_of;
 use core::ptr::null_mut;
 use core::sync::atomic::{AtomicBool, Ordering};
 
+/// A task's name, for the kernel's own messages. Kept inline: programs
+/// made at run time (DECISIONS.md, 028) have names no `&'static str` holds.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct TaskName {
+    bytes: [u8; 16],
+    length: u8,
+}
+
+impl TaskName {
+    pub fn as_str(&self) -> &str {
+        // Cut at a character boundary in `from`.
+        core::str::from_utf8(&self.bytes[..usize::from(self.length)]).unwrap_or("?")
+    }
+}
+
+impl From<&str> for TaskName {
+    /// The first 16 bytes of `name`, cut at a character boundary.
+    fn from(name: &str) -> Self {
+        let mut length = name.len().min(16);
+        while !name.is_char_boundary(length) {
+            length -= 1;
+        }
+        let mut bytes = [0; 16];
+        bytes[..length].copy_from_slice(&name.as_bytes()[..length]);
+        Self {
+            bytes,
+            length: length as u8,
+        }
+    }
+}
+
+impl core::fmt::Display for TaskName {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter) -> core::fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
 /// 16 KiB, with unmapped guard pages below (`memory::stacks`).
 pub const KERNEL_STACK_PAGES: usize = 4;
 
 pub struct TaskContext {
-    pub name: &'static str,
+    pub name: TaskName,
     /// The task's `InterruptFrame`, on its kernel stack. Null for the boot
     /// task until it is switched away from for the first time.
     pub saved_frame: *mut InterruptFrame,
@@ -46,7 +83,7 @@ impl TaskContext {
     /// core's startup code becoming its idle task. Essential.
     pub fn running(name: &'static str) -> Self {
         Self {
-            name,
+            name: TaskName::from(name),
             saved_frame: null_mut(),
             kernel_stack_top: 0,
             process: None,
@@ -57,23 +94,14 @@ impl TaskContext {
     }
 
     /// A kernel task that will start with `entry(argument)`.
-    pub fn new_kernel(
-        name: &'static str,
-        entry: extern "sysv64" fn(u64) -> !,
-        argument: u64,
-    ) -> Self {
+    pub fn new_kernel(name: TaskName, entry: extern "sysv64" fn(u64) -> !, argument: u64) -> Self {
         Self::with_first_frame(name, None, |stack_pointer| {
             InterruptFrame::for_new_kernel_task(entry, argument, stack_pointer)
         })
     }
 
     /// A user program that will start at `entry` with `user_stack_pointer`.
-    pub fn new_user(
-        name: &'static str,
-        entry: u64,
-        user_stack_pointer: u64,
-        process: Process,
-    ) -> Self {
+    pub fn new_user(name: TaskName, entry: u64, user_stack_pointer: u64, process: Process) -> Self {
         Self::with_first_frame(name, Some(process), |_| {
             InterruptFrame::for_new_user_task(entry, user_stack_pointer)
         })
@@ -94,7 +122,7 @@ impl TaskContext {
 
     /// Allocates the kernel stack and puts the task's first frame on top.
     fn with_first_frame(
-        name: &'static str,
+        name: TaskName,
         process: Option<Process>,
         first_frame: impl FnOnce(u64) -> InterruptFrame,
     ) -> Self {
