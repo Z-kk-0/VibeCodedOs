@@ -245,6 +245,7 @@ fn find_firmware(qemu: &Path) -> Result<PathBuf> {
         qemu_dir.join("../share/qemu/edk2-x86_64-code.fd"), // Homebrew, source builds
         PathBuf::from("/usr/share/qemu/edk2-x86_64-code.fd"), // most Linux qemu packages
         PathBuf::from("/usr/share/OVMF/OVMF_CODE.fd"), // Debian/Ubuntu "ovmf"
+        PathBuf::from("/usr/share/OVMF/OVMF_CODE_4M.fd"), // newer Debian/Ubuntu/Mint "ovmf"
         PathBuf::from("/usr/share/edk2/x64/OVMF_CODE.fd"), // Arch "edk2-ovmf"
         PathBuf::from("/usr/share/edk2/ovmf/OVMF_CODE.fd"), // Fedora "edk2-ovmf"
     ];

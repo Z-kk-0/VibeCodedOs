@@ -112,7 +112,9 @@ pub fn finish(
 /// The handle list from lent memory: (handle, `ATTACH_COPY`/`ATTACH_MOVE`).
 fn parse(bytes: &[u8]) -> Result<Vec<Attachment>, u64> {
     bytes
-        .chunks_exact(ENTRY_SIZE)
+        .as_chunks::<ENTRY_SIZE>()
+        .0
+        .iter()
         .map(|entry| {
             let word = |at: usize| {
                 let mut bytes = [0; 8];

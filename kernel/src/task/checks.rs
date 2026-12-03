@@ -21,7 +21,7 @@ static CORES_USED: AtomicCoreSet = AtomicCoreSet::new();
 /// shootdown.
 pub fn check() {
     const ROUNDS: usize = 6;
-    let busy = [b'A', b'B', b'C', b'D'].map(|letter| {
+    let busy = (*b"ABCD").map(|letter| {
         spawn("busy", move || {
             for _ in 0..ROUNDS {
                 CORES_USED.insert(arch::core_index());
